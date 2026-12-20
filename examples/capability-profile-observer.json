@@ -1,0 +1,1 @@
+{"name":"messaging-assistant","allow":["eyes.read","messages.read","notifications.read","browser.browse","files.read"],"deny":["messages.send","purchases.make","files.delete","account.change"]}

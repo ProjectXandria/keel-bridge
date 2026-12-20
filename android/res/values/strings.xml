@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hands_description">KEEL Bridge hands: lets your agent tap, swipe, type, and read the screen layout on your phone, only when you enable it here and only through your token-authenticated bridge. Turn it off anytime to revoke instantly.</string>
+    <string name="hands_label">KEEL Bridge hands</string>
+</resources>

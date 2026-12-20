@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KEEL Bridge -- Workflow Builder</title>
+<!--
+  KEEL Bridge v1.1 Lane E visual workflow builder.
+  Single file, no external CDN, no build step. Served by the bridge at
+  GET /builder (token-gated by the coordinator; see INTEGRATION.md).
+  Talks to /workflows endpoints with the x-bridge-token header.
+  Palette matches KeelTheme amber-on-obsidian.
+  Safety note: this page only edits workflow JSON and asks the bridge to
+  run it. Every action step still passes the bridge auth gate
+  (capability + transaction guard + black box) and owner approval where
+  required -- the builder cannot bypass any of that.
+-->
+<style>
+  :root{
+    --obsidian:#0a0906; --panel:#161310; --panel-hi:#201b14; --inset:#0d0b08;
+    --line:#3e3424; --amber:#ffb340; --gold:#ffcd6e; --ember:#ff7a29;
+    --teal:#2ee6c8; --bone:#f2ead8; --muted:#c4b298; --green:#34e07a;
+    --red:#ff4d4d; --grey:#7a7160;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--obsidian);color:var(--bone);
+       font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+       font-size:14px;line-height:1.45}
+  header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+         padding:12px 16px;border-bottom:1px solid var(--line);
+         background:var(--panel)}
+  header h1{font-size:16px;margin:0;color:var(--amber);letter-spacing:.08em}
+  header .sub{color:var(--muted);font-size:12px}
+  .spacer{flex:1}
+  main{display:grid;grid-template-columns:300px 1fr 340px;gap:0;
+       min-height:calc(100vh - 53px)}
+  @media (max-width:1000px){main{grid-template-columns:1fr}}
+  section{padding:14px 16px;border-right:1px solid var(--line);min-width:0}
+  section:last-child{border-right:none}
+  h2{font-size:13px;color:var(--amber);letter-spacing:.12em;margin:4px 0 10px}
+  h2::before{content:"// "}
+  button{background:var(--panel-hi);color:var(--bone);border:1px solid var(--amber);
+         border-radius:8px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}
+  button:hover{border-color:var(--gold);color:var(--gold)}
+  button.small{padding:2px 8px;font-size:12px;border-color:var(--line)}
+  button.danger{border-color:var(--red);color:var(--red)}
+  button.teal{border-color:var(--teal);color:var(--teal)}
+  button:disabled{opacity:.45;cursor:default}
+  input,select,textarea{width:100%;background:var(--inset);color:var(--bone);
+    border:1px solid var(--line);border-radius:6px;padding:7px 9px;
+    font:inherit;font-size:13px;margin:2px 0 10px}
+  textarea{min-height:64px;resize:vertical}
+  label{display:block;color:var(--muted);font-size:12px;margin-top:6px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .row>*{flex:0 0 auto}
+  .node{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+        padding:10px 12px;margin:0;cursor:pointer}
+  .node.selected{border-color:var(--amber);background:var(--panel-hi)}
+  .node .type{color:var(--amber);font-size:11px;letter-spacing:.1em;
+              text-transform:uppercase}
+  .node .sid{color:var(--bone);font-weight:bold}
+  .node .desc{color:var(--muted);font-size:12px;white-space:nowrap;
+              overflow:hidden;text-overflow:ellipsis}
+  .node.action{border-left:3px solid var(--ember)}
+  .node.approval{border-left:3px solid var(--teal)}
+  .node.condition{border-left:3px solid var(--gold)}
+  .connector{width:2px;height:18px;background:var(--line);margin:0 auto}
+  .branch{color:var(--gold);font-size:12px;text-align:center}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+        padding:10px 12px;margin-bottom:10px}
+  .card h3{margin:0 0 4px;font-size:14px;color:var(--gold)}
+  .card p{margin:0 0 8px;color:var(--muted);font-size:12px}
+  #status{padding:8px 16px;border-top:1px solid var(--line);color:var(--muted);
+          font-size:12px;white-space:pre-wrap;word-break:break-word}
+  #status.err{color:var(--red)} #status.ok{color:var(--green)}
+  .pill{display:inline-block;border:1px solid var(--line);border-radius:99px;
+        padding:0 8px;font-size:11px;color:var(--muted)}
+  .pill.live{border-color:var(--green);color:var(--green)}
+  .pill.warn{border-color:var(--amber);color:var(--amber)}
+  pre{background:var(--inset);border:1px solid var(--line);border-radius:8px;
+      padding:10px;overflow:auto;font-size:12px;max-height:320px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>KEEL WORKFLOW BUILDER</h1>
+  <span class="sub">amber-on-obsidian instrument panel &middot; actions stay behind the auth gate</span>
+  <span class="spacer"></span>
+  <span id="conn" class="pill warn">not connected</span>
+  <button id="btn-token" class="small">Set token</button>
+  <button id="btn-load" class="small">Load from bridge</button>
+  <button id="btn-save">Save</button>
+  <button id="btn-run" class="teal">Save + Run</button>
+</header>
+
+<main>
+  <!-- left: templates + saved workflows + import/export -->
+  <section>
+    <h2>Template gallery</h2>
+    <div id="templates"></div>
+    <h2>Saved on bridge</h2>
+    <div id="saved"><p class="sub" style="color:var(--muted)">Use "Load from bridge".</p></div>
+    <h2>Import / export</h2>
+    <div class="row">
+      <button id="btn-export" class="small">Export JSON</button>
+      <button id="btn-import-file" class="small">Import file</button>
+      <input id="file-import" type="file" accept=".json,application/json" class="hidden">
+    </div>
+    <label>Or paste workflow JSON</label>
+    <textarea id="paste-import" placeholder='{"id":"...","name":"...","trigger":{...},"steps":[...]}'></textarea>
+    <button id="btn-import-paste" class="small">Import pasted JSON</button>
+    <h2 style="margin-top:18px">Run history</h2>
+    <div class="row"><button id="btn-history" class="small">Refresh history</button></div>
+    <div id="history"></div>
+  </section>
+
+  <!-- middle: workflow meta, trigger, node list -->
+  <section>
+    <h2>Workflow</h2>
+    <label>id</label><input id="wf-id">
+    <label>name</label><input id="wf-name">
+    <label>description</label><textarea id="wf-desc" style="min-height:40px"></textarea>
+    <div class="row">
+      <span class="pill" id="wf-version">version 1</span>
+      <label style="margin:0">on_error
+        <select id="wf-onerror" style="width:auto;margin:0">
+          <option value="stop">stop</option><option value="continue">continue</option>
+        </select></label>
+    </div>
+    <h2 style="margin-top:16px">Trigger</h2>
+    <label>type</label>
+    <select id="trig-type">
+      <option value="manual">manual</option>
+      <option value="notification">notification</option>
+      <option value="schedule">schedule</option>
+      <option value="event">event</option>
+    </select>
+    <div id="trig-fields"></div>
+    <h2 style="margin-top:16px">Steps</h2>
+    <div id="nodes"></div>
+    <label>Add step</label>
+    <div class="row" id="add-step-row"></div>
+    <h2 style="margin-top:16px">Raw JSON</h2>
+    <div class="row">
+      <button id="btn-raw-toggle" class="small">Show raw JSON</button>
+      <button id="btn-raw-apply" class="small hidden">Apply raw JSON</button>
+    </div>
+    <textarea id="raw" class="hidden" style="min-height:220px"></textarea>
+    <label>Run trigger context (JSON, sent with Run)</label>
+    <textarea id="run-ctx" style="min-height:52px">{}</textarea>
+  </section>
+
+  <!-- right: step form editor -->
+  <section>
+    <h2>Step editor</h2>
+    <div id="editor"><p style="color:var(--muted)">Select a step node.</p></div>
+    <h2 style="margin-top:16px">Last run</h2>
+    <pre id="run-out">No run yet.</pre>
+  </section>
+</main>
+<div id="status">Ready. Editing works offline; Save/Run talk to the bridge.</div>
+
+<script>
+"use strict";
+/* Embedded templates: identical content to template-*.json in this lane. */
+const TEMPLATES = [{"description": "When a matching notification arrives, inspect it, classify urgency, draft a reply, ask the owner, and only then send. The send is an action step behind the auth gate; nothing leaves the phone without gate allow + owner approval.", "id": "template-notification-approval-send", "name": "Notification -> approval -> send", "on_error": "stop", "schema_version": 1, "steps": [{"id": "inspect", "source": "notification", "type": "inspect"}, {"default_category": "general", "id": "classify", "input": "{{trigger.title}} {{trigger.text}}", "rules": [{"category": "urgent", "confidence": 0.95, "contains": ["urgent", "asap", "emergency", "911"]}, {"category": "billing", "confidence": 0.9, "contains": ["invoice", "payment", "bill", "due"]}, {"category": "scheduling", "confidence": 0.85, "contains": ["meeting", "call", "schedule"]}], "type": "classify"}, {"id": "draft", "template": "Got your message about \"{{trigger.title}}\" ({{steps.classify.output.category}}). I'll get back to you shortly.", "type": "draft"}, {"category": "messaging", "id": "approval", "prompt": "Send this reply to the {{trigger.package}} notification?", "summary": "Category: {{steps.classify.output.category}} (confidence {{steps.classify.output.confidence}}). Draft: {{steps.draft.output.text}}", "type": "approval"}, {"action": "message.send", "capability": "messages.send", "id": "send", "params": {"in_reply_to_title": "{{trigger.title}}", "text": "{{steps.draft.output.text}}"}, "retries": {"backoff_ms": 1000, "max": 2}, "target_package": "{{trigger.package}}", "type": "action"}, {"body": "Sent approved reply for {{trigger.package}} ({{steps.classify.output.category}}).", "channel": "owner", "id": "done", "title": "Reply sent", "type": "notify"}], "trigger": {"match": {}, "type": "notification"}, "version": 1}, {"description": "On a daily schedule, inspect the notification inbox, classify what needs attention, and notify the owner with a briefing. Read-only: no action steps, nothing leaves the phone.", "id": "template-morning-briefing", "name": "Morning briefing", "on_error": "stop", "schema_version": 1, "steps": [{"fields": ["package", "title", "text"], "id": "inspect", "source": "notifications", "type": "inspect"}, {"default_category": "quiet", "id": "classify", "input": "{{trigger.summary}}", "rules": [{"category": "needs-attention", "confidence": 0.9, "contains": ["urgent", "missed call", "emergency"]}, {"category": "billing", "confidence": 0.85, "contains": ["invoice", "payment", "bill"]}], "type": "classify"}, {"else": "briefing", "id": "branch", "if": "steps.classify.output.category == 'needs-attention'", "then": "alert", "type": "condition"}, {"body": "{{trigger.summary}}", "channel": "owner", "id": "alert", "next": "finish", "title": "Morning briefing: something needs attention", "type": "notify"}, {"body": "{{trigger.summary}}", "channel": "owner", "id": "briefing", "next": "finish", "title": "Morning briefing ({{steps.classify.output.category}})", "type": "notify"}, {"id": "finish", "ms": 0, "type": "delay"}], "trigger": {"match": {"at": "07:00", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "type": "schedule"}, "version": 1}, {"description": "Inspect a folder, draft the cleanup plan, require owner approval, then delete through the auth gate (files.delete capability + transaction guard). Denial or gate block means nothing is deleted.", "id": "template-file-cleanup-approval", "name": "File cleanup with approval before delete", "on_error": "stop", "schema_version": 1, "steps": [{"fields": ["folder", "pattern", "candidates"], "id": "inspect", "source": "files", "type": "inspect"}, {"id": "plan", "template": "Delete {{vars.pattern}} files in {{vars.folder}}? Candidates: {{trigger.candidates}}", "type": "draft"}, {"category": "irreversible", "id": "approval", "prompt": "Approve this file cleanup?", "summary": "{{steps.plan.output.text}}", "type": "approval"}, {"action": "file.delete", "capability": "files.delete", "id": "delete", "params": {"folder": "{{vars.folder}}", "pattern": "{{vars.pattern}}"}, "retries": {"backoff_ms": 500, "max": 1}, "type": "action"}, {"body": "Approved cleanup of {{vars.pattern}} in {{vars.folder}} completed.", "channel": "owner", "id": "done", "title": "Cleanup finished", "type": "notify"}], "trigger": {"match": {}, "type": "manual"}, "vars": {"folder": "Downloads", "pattern": "*.tmp"}, "version": 1}];
+const STEP_TYPES = ["inspect","classify","draft","approval","action","condition","delay","notify"];
+const CAPABILITIES = ["eyes.read","eyes.screen","hands.tap","hands.type","hands.swipe",
+  "hands.launch","messages.read","messages.send","files.read","files.write","files.delete",
+  "browser.browse","purchases.make","account.change","notifications.read","autonomy.run",
+  "elevated.use","workflows.run","device.admin"];
+
+/* Per-type form fields: [key, label, kind] kind: text|area|number|select:a,b|json|csv */
+const STEP_FIELDS = {
+  inspect:   [["source","source (notification|notifications|files|screen)","text"],
+              ["fields","fields (comma separated)","csv"]],
+  classify:  [["input","input template","text"],
+              ["default_category","default category","text"],
+              ["rules","rules JSON [{contains:[..],category,confidence}]","json"]],
+  draft:     [["template","draft template ({{trigger.title}} etc.)","area"]],
+  approval:  [["prompt","owner prompt","text"],
+              ["summary","summary shown to owner","area"],
+              ["category","category","select:messaging,financial,purchase,account,irreversible,none"]],
+  action:    [["action","action (e.g. message.send, file.delete)","text"],
+              ["capability","capability (auth-gate enforced)","capability"],
+              ["target_package","target package","text"],
+              ["params","params JSON","json"]],
+  condition: [["if","expression over step outputs","text"],
+              ["then","then -> step id","stepref"],
+              ["else","else -> step id","stepref"]],
+  delay:     [["ms","delay ms (max 3600000)","number"]],
+  notify:    [["channel","channel (owner/log only)","select:owner,log"],
+              ["title","title","text"],["body","body","area"]]
+};
+const TRIGGER_FIELDS = {
+  manual: [],
+  notification: [["package","package (exact or prefix*)","text"],
+                 ["title_contains","title contains","text"],
+                 ["text_contains","text contains","text"],
+                 ["contains","title or text contains","text"]],
+  schedule: [["at","at HH:MM","text"],["days","days (mon,tue,...)","csv"],
+             ["every_minutes","or every N minutes","number"]],
+  event: [["name","event name (exact or prefix*)","text"]]
+};
+
+let wf = null;          // current workflow object
+let selected = -1;      // selected step index
+let token = sessionStorage.getItem("keel-bridge-token") || "";
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s)
+  .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+  .replace(/"/g,"&quot;");
+function status(msg, cls){
+  const el = $("status"); el.textContent = msg; el.className = cls || "";
+}
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+
+function blankWorkflow(){
+  return {id:"my-workflow", name:"My workflow", description:"", version:1,
+    schema_version:1, trigger:{type:"manual", match:{}},
+    steps:[{id:"notify", type:"notify", channel:"owner",
+            title:"Hello from a workflow", body:""}],
+    on_error:"stop"};
+}
+function uniqueStepId(base){
+  const ids = new Set(wf.steps.map(s => s.id));
+  let id = base, n = 2;
+  while (ids.has(id)) id = base + "-" + (n++);
+  return id;
+}
+function defaultStep(type){
+  const s = {id: uniqueStepId(type), type};
+  if (type==="inspect") s.source = "notification";
+  if (type==="classify"){ s.input="{{trigger.title}} {{trigger.text}}";
+    s.default_category="general"; s.rules=[]; }
+  if (type==="draft") s.template = "Draft: {{trigger.title}}";
+  if (type==="approval"){ s.prompt="Approve?"; s.summary=""; s.category="messaging"; }
+  if (type==="action"){ s.action="message.send"; s.capability="messages.send";
+    s.target_package=""; s.params={}; }
+  if (type==="condition"){ s.if="steps.classify.output.category == 'urgent'";
+    s.then=""; s.else=""; }
+  if (type==="delay") s.ms = 1000;
+  if (type==="notify"){ s.channel="owner"; s.title=""; s.body=""; }
+  return s;
+}
+
+/* ---------- rendering ---------- */
+function renderAll(){ renderMeta(); renderTrigger(); renderNodes(); renderEditor(); }
+function renderMeta(){
+  $("wf-id").value = wf.id || ""; $("wf-name").value = wf.name || "";
+  $("wf-desc").value = wf.description || "";
+  $("wf-version").textContent = "version " + (wf.version || 1);
+  $("wf-onerror").value = wf.on_error || "stop";
+}
+function renderTrigger(){
+  const type = (wf.trigger && wf.trigger.type) || "manual";
+  $("trig-type").value = type;
+  const match = (wf.trigger && wf.trigger.match) || {};
+  $("trig-fields").innerHTML = TRIGGER_FIELDS[type].map(([k,label,kind]) => {
+    let v = match[k];
+    if (Array.isArray(v)) v = v.join(",");
+    return `<label>${esc(label)}</label>
+      <input data-trig="${esc(k)}" data-kind="${esc(kind)}"
+             value="${esc(v == null ? "" : v)}">`;
+  }).join("") || '<p style="color:var(--muted)">Runs only when you press Run.</p>';
+  document.querySelectorAll("[data-trig]").forEach(el =>
+    el.addEventListener("input", () => {
+      wf.trigger.match = wf.trigger.match || {};
+      let v = el.value.trim();
+      if (el.dataset.kind === "csv")
+        v = v ? v.split(",").map(x => x.trim()).filter(Boolean) : undefined;
+      else if (el.dataset.kind === "number")
+        v = v === "" ? undefined : Number(v);
+      else if (v === "") v = undefined;
+      if (v === undefined) delete wf.trigger.match[el.dataset.trig];
+      else wf.trigger.match[el.dataset.trig] = v;
+    }));
+}
+function stepDesc(s){
+  switch(s.type){
+    case "inspect": return "source: " + (s.source || "trigger");
+    case "classify": return "default: " + (s.default_category || "general");
+    case "draft": return s.template || "";
+    case "approval": return s.prompt || s.summary || "";
+    case "action": return (s.action || "") + "  [" + (s.capability || "?") + "]";
+    case "condition": return "if " + (s.if || "");
+    case "delay": return (s.ms || 0) + " ms";
+    case "notify": return (s.channel || "owner") + ": " + (s.title || s.body || "");
+    default: return "";
+  }
+}
+function renderNodes(){
+  const box = $("nodes"); box.innerHTML = "";
+  wf.steps.forEach((s, i) => {
+    if (i > 0){
+      const c = document.createElement("div"); c.className = "connector";
+      box.appendChild(c);
+    }
+    const n = document.createElement("div");
+    n.className = "node " + s.type + (i === selected ? " selected" : "");
+    n.innerHTML = `<div class="type">${esc(s.type)}</div>
+      <div class="sid">${esc(s.id)}</div>
+      <div class="desc">${esc(stepDesc(s))}</div>
+      <div class="row" style="margin-top:6px">
+        <button class="small" data-act="up" ${i===0?"disabled":""}>up</button>
+        <button class="small" data-act="down" ${i===wf.steps.length-1?"disabled":""}>down</button>
+        <button class="small" data-act="dup">duplicate</button>
+        <button class="small danger" data-act="del">remove</button>
+      </div>`;
+    n.addEventListener("click", ev => {
+      const act = ev.target.dataset && ev.target.dataset.act;
+      if (act === "up" && i > 0){
+        [wf.steps[i-1], wf.steps[i]] = [wf.steps[i], wf.steps[i-1]];
+        selected = i - 1;
+      } else if (act === "down" && i < wf.steps.length - 1){
+        [wf.steps[i+1], wf.steps[i]] = [wf.steps[i], wf.steps[i+1]];
+        selected = i + 1;
+      } else if (act === "dup"){
+        const copy = clone(s); copy.id = uniqueStepId(s.id + "-copy");
+        wf.steps.splice(i + 1, 0, copy); selected = i + 1;
+      } else if (act === "del"){
+        wf.steps.splice(i, 1);
+        selected = Math.min(selected, wf.steps.length - 1);
+      } else selected = i;
+      renderNodes(); renderEditor();
+    });
+    box.appendChild(n);
+    if (s.type === "condition"){
+      const b = document.createElement("div"); b.className = "branch";
+      b.textContent = "then -> " + (s.then || "(end)")
+        + "   else -> " + (s.else || "(end)");
+      box.appendChild(b);
+    }
+  });
+}
+function fieldInput(s, key, label, kind){
+  let v = s[key];
+  if (kind === "json") v = v == null ? "" : JSON.stringify(v, null, 2);
+  else if (kind === "csv") v = Array.isArray(v) ? v.join(",") : (v || "");
+  const common = `data-field="${esc(key)}" data-kind="${esc(kind)}"`;
+  if (kind === "area" || kind === "json")
+    return `<label>${esc(label)}</label><textarea ${common}>${esc(v == null ? "" : v)}</textarea>`;
+  if (kind === "capability")
+    return `<label>${esc(label)}</label><select ${common}>` +
+      CAPABILITIES.map(c =>
+        `<option ${c===v?"selected":""}>${esc(c)}</option>`).join("") + "</select>";
+  if (kind === "stepref"){
+    const opts = ['<option value="">(end run)</option>'].concat(
+      wf.steps.filter(x => x.id !== s.id).map(x =>
+        `<option value="${esc(x.id)}" ${x.id===v?"selected":""}>${esc(x.id)}</option>`));
+    return `<label>${esc(label)}</label><select ${common}>${opts.join("")}</select>`;
+  }
+  if (kind.startsWith("select:"))
+    return `<label>${esc(label)}</label><select ${common}>` +
+      kind.slice(7).split(",").map(c =>
+        `<option ${c===v?"selected":""}>${esc(c)}</option>`).join("") + "</select>";
+  return `<label>${esc(label)}</label>
+    <input ${common} type="${kind==="number"?"number":"text"}"
+           value="${esc(v == null ? "" : v)}">`;
+}
+function renderEditor(){
+  const box = $("editor");
+  const s = wf.steps[selected];
+  if (!s){ box.innerHTML = '<p style="color:var(--muted)">Select a step node.</p>'; return; }
+  const retries = s.retries || {};
+  box.innerHTML =
+    `<label>step id</label><input id="ed-id" value="${esc(s.id)}">
+     <label>type</label><select id="ed-type">` +
+      STEP_TYPES.map(t =>
+        `<option ${t===s.type?"selected":""}>${esc(t)}</option>`).join("") +
+    `</select>` +
+    STEP_FIELDS[s.type].map(([k,l,kind]) => fieldInput(s,k,l,kind)).join("") +
+    `<label>retries max (0-10)</label>
+     <input id="ed-retry-max" type="number" min="0" max="10" value="${esc(retries.max || 0)}">
+     <label>retry backoff ms</label>
+     <input id="ed-retry-backoff" type="number" min="0" value="${esc(retries.backoff_ms || 0)}">
+     <label>on_error</label><select id="ed-onerror">
+       <option value="">(workflow default)</option>
+       <option value="stop" ${s.on_error==="stop"?"selected":""}>stop</option>
+       <option value="continue" ${s.on_error==="continue"?"selected":""}>continue</option>
+     </select>
+     <label>next step (blank = fall through)</label><select id="ed-next">
+       <option value="">(fall through)</option>` +
+       wf.steps.filter(x => x.id !== s.id).map(x =>
+         `<option value="${esc(x.id)}" ${x.id===s.next?"selected":""}>${esc(x.id)}</option>`).join("") +
+     `</select>
+     <p style="color:var(--muted);font-size:12px">
+       Templates: {{trigger.title}}, {{steps.&lt;id&gt;.output.&lt;field&gt;}}, {{vars.&lt;name&gt;}}.
+       ${s.type==="action"
+         ? "Action steps always pass the bridge auth gate (capability + transaction guard + black box) before running."
+         : ""}</p>`;
+  $("ed-id").addEventListener("input", e => {
+    s.id = e.target.value.trim(); renderNodes();
+  });
+  $("ed-type").addEventListener("change", e => {
+    const fresh = defaultStep(e.target.value);
+    fresh.id = s.id;
+    wf.steps[selected] = fresh; renderNodes(); renderEditor();
+  });
+  box.querySelectorAll("[data-field]").forEach(el =>
+    el.addEventListener("input", () => {
+      const key = el.dataset.field, kind = el.dataset.kind;
+      let v = el.value;
+      if (kind === "json"){
+        try { v = v.trim() ? JSON.parse(v) : undefined; el.style.borderColor=""; }
+        catch(err){ el.style.borderColor = "var(--red)";
+          status("JSON error in " + key + ": " + err.message, "err"); return; }
+      } else if (kind === "csv"){
+        v = v.trim() ? v.split(",").map(x=>x.trim()).filter(Boolean) : undefined;
+      } else if (kind === "number"){
+        v = v === "" ? undefined : Number(v);
+      } else if (v === "") v = undefined;
+      if (v === undefined) delete s[key]; else s[key] = v;
+      renderNodes();
+    }));
+  const retrySync = () => {
+    const max = Number($("ed-retry-max").value || 0);
+    const bo = Number($("ed-retry-backoff").value || 0);
+    if (max > 0) s.retries = {max, backoff_ms: bo}; else delete s.retries;
+  };
+  $("ed-retry-max").addEventListener("input", retrySync);
+  $("ed-retry-backoff").addEventListener("input", retrySync);
+  $("ed-onerror").addEventListener("change", e => {
+    if (e.target.value) s.on_error = e.target.value; else delete s.on_error;
+  });
+  $("ed-next").addEventListener("change", e => {
+    if (e.target.value) s.next = e.target.value; else delete s.next;
+  });
+}
+function renderTemplates(){
+  $("templates").innerHTML = TEMPLATES.map((t,i) =>
+    `<div class="card"><h3>${esc(t.name)}</h3><p>${esc(t.description || "")}</p>
+     <span class="pill">${esc(t.trigger.type)}</span>
+     <span class="pill">${t.steps.length} steps</span>
+     <div class="row" style="margin-top:8px">
+       <button class="small" data-template="${i}">Use template</button></div></div>`
+  ).join("");
+  document.querySelectorAll("[data-template]").forEach(b =>
+    b.addEventListener("click", () => {
+      const t = clone(TEMPLATES[Number(b.dataset.template)]);
+      t.id = t.id.replace(/^template-/, "") + "-" + Date.now().toString(36);
+      t.version = 1; t.template_id = TEMPLATES[Number(b.dataset.template)].id;
+      wf = t; selected = 0; renderAll();
+      status("Template loaded as " + wf.id + " -- edit, then Save.", "ok");
+    }));
+}
+
+/* ---------- validation (mirror of engine rules, client-side) ---------- */
+function validateLocal(w){
+  const err = [];
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(w.id || "")) err.push("id pattern");
+  if (!w.name) err.push("name required");
+  if (!w.steps || !w.steps.length) err.push("at least one step");
+  const ids = new Set();
+  (w.steps || []).forEach(s => {
+    if (ids.has(s.id)) err.push("duplicate step id " + s.id);
+    ids.add(s.id);
+    if (!STEP_TYPES.includes(s.type)) err.push("bad step type " + s.type);
+    if (s.type === "action" && !CAPABILITIES.includes(s.capability))
+      err.push("step " + s.id + ": capability required/unknown");
+    if (s.type === "notify" && !["owner","log"].includes(s.channel || "owner"))
+      err.push("step " + s.id + ": notify channel must be owner|log");
+    if (s.type === "condition" && !s.if) err.push("step " + s.id + ": condition needs if");
+  });
+  (w.steps || []).forEach(s => {
+    ["then","else","next"].forEach(k => {
+      if (s[k] && !ids.has(s[k])) err.push("step " + s.id + ": " + k + " target missing");
+    });
+  });
+  return err;
+}
+function syncMeta(){
+  wf.id = $("wf-id").value.trim(); wf.name = $("wf-name").value.trim();
+  wf.description = $("wf-desc").value;
+  wf.on_error = $("wf-onerror").value;
+  wf.schema_version = 1; wf.version = wf.version || 1;
+}
+
+/* ---------- bridge API ---------- */
+function ensureToken(){
+  if (token) return true;
+  const t = prompt("Bridge token (x-bridge-token). Stored only in this tab session:");
+  if (!t) { status("No token -- editing only.", "err"); return false; }
+  token = t.trim();
+  sessionStorage.setItem("keel-bridge-token", token);
+  return true;
+}
+async function api(method, path, body){
+  if (!ensureToken()) throw new Error("no token");
+  const res = await fetch(path, {
+    method,
+    headers: {"Content-Type":"application/json", "x-bridge-token": token},
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const text = await res.text();
+  let data; try { data = JSON.parse(text); } catch(e){ data = {raw:text}; }
+  if (!res.ok) throw new Error(res.status + " " + text.slice(0, 300));
+  $("conn").textContent = "connected"; $("conn").className = "pill live";
+  return data;
+}
+async function save(){
+  syncMeta();
+  const err = validateLocal(wf);
+  if (err.length) throw new Error("validation: " + err.join("; "));
+  const data = await api("POST", "/workflows", wf);
+  if (data.workflow) { wf = data.workflow; selected = Math.min(selected, wf.steps.length-1); renderAll(); }
+  status("Saved " + wf.id + " v" + (wf.version || 1), "ok");
+  return data;
+}
+async function loadSaved(){
+  const data = await api("GET", "/workflows");
+  const list = data.workflows || [];
+  $("saved").innerHTML = list.length ? list.map(w =>
+    `<div class="card"><h3>${esc(w.name || w.id)}</h3>
+     <p>${esc(w.id)} &middot; v${esc(w.version)} &middot; ${esc(w.steps)} steps</p>
+     <button class="small" data-load="${esc(w.id)}">Open</button></div>`).join("")
+    : '<p style="color:var(--muted)">No workflows saved yet.</p>';
+  document.querySelectorAll("[data-load]").forEach(b =>
+    b.addEventListener("click", async () => {
+      try {
+        const d = await api("GET", "/workflows/" + encodeURIComponent(b.dataset.load));
+        wf = d.workflow || d; selected = 0; renderAll();
+        status("Loaded " + wf.id, "ok");
+      } catch(e){ status("Load failed: " + e.message, "err"); }
+    }));
+  status("Bridge lists " + list.length + " workflow(s).", "ok");
+}
+async function runWorkflow(){
+  await save();
+  let ctx = {};
+  try { ctx = JSON.parse($("run-ctx").value || "{}"); }
+  catch(e){ throw new Error("run context JSON: " + e.message); }
+  const data = await api("POST",
+    "/workflows/" + encodeURIComponent(wf.id) + "/run", {trigger: ctx});
+  let run = data.run || data;
+  $("run-out").textContent = JSON.stringify(run, null, 2);
+  status("Run " + (run.run_id || "") + " status: " + (run.status || "started"), "ok");
+  // Poll if the bridge runs asynchronously.
+  let tries = 0;
+  while (run.run_id && run.status === "running" && tries++ < 30){
+    await new Promise(r => setTimeout(r, 1000));
+    const d = await api("GET", "/workflows/runs/" + encodeURIComponent(run.run_id));
+    run = d.run || d;
+    $("run-out").textContent = JSON.stringify(run, null, 2);
+    status("Run " + run.run_id + " status: " + run.status,
+           run.status === "succeeded" ? "ok" : "");
+  }
+  refreshHistory().catch(() => {});
+}
+async function refreshHistory(){
+  const data = await api("GET",
+    "/workflows/runs?workflow_id=" + encodeURIComponent(wf.id) + "&limit=10");
+  const runs = data.runs || [];
+  $("history").innerHTML = runs.length ? runs.map(r =>
+    `<div class="card"><h3>${esc(r.status)}</h3>
+     <p>${esc(r.run_id)}<br>${esc(new Date(r.started_at).toLocaleString())}
+     &middot; v${esc(r.workflow_version)}</p></div>`).join("")
+    : '<p style="color:var(--muted)">No runs recorded.</p>';
+}
+
+/* ---------- wiring ---------- */
+$("add-step-row").innerHTML = STEP_TYPES.map(t =>
+  `<button class="small" data-add="${t}">+ ${t}</button>`).join("");
+document.querySelectorAll("[data-add]").forEach(b =>
+  b.addEventListener("click", () => {
+    wf.steps.push(defaultStep(b.dataset.add));
+    selected = wf.steps.length - 1; renderNodes(); renderEditor();
+  }));
+$("trig-type").addEventListener("change", e => {
+  wf.trigger = {type: e.target.value, match: {}}; renderTrigger();
+});
+["wf-id","wf-name","wf-desc","wf-onerror"].forEach(id =>
+  $(id).addEventListener("input", syncMeta));
+$("btn-token").addEventListener("click", () => {
+  token = ""; sessionStorage.removeItem("keel-bridge-token");
+  if (ensureToken()) status("Token set for this tab session.", "ok");
+});
+$("btn-load").addEventListener("click", () =>
+  loadSaved().catch(e => status("Load failed: " + e.message, "err")));
+$("btn-save").addEventListener("click", () =>
+  save().catch(e => status("Save failed: " + e.message, "err")));
+$("btn-run").addEventListener("click", () =>
+  runWorkflow().catch(e => status("Run failed: " + e.message, "err")));
+$("btn-history").addEventListener("click", () =>
+  refreshHistory().catch(e => status("History failed: " + e.message, "err")));
+$("btn-export").addEventListener("click", () => {
+  syncMeta();
+  const blob = new Blob([JSON.stringify(wf, null, 2)], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (wf.id || "workflow") + ".json"; a.click();
+  URL.revokeObjectURL(a.href);
+});
+function importJson(text){
+  const parsed = JSON.parse(text);
+  const err = validateLocal(parsed);
+  if (err.length) throw new Error(err.join("; "));
+  wf = parsed; selected = 0; renderAll();
+  status("Imported " + wf.id + " -- Save to persist on the bridge.", "ok");
+}
+$("btn-import-file").addEventListener("click", () => $("file-import").click());
+$("file-import").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => { try { importJson(t); }
+    catch(err){ status("Import failed: " + err.message, "err"); } });
+});
+$("btn-import-paste").addEventListener("click", () => {
+  try { importJson($("paste-import").value); }
+  catch(err){ status("Import failed: " + err.message, "err"); }
+});
+$("btn-raw-toggle").addEventListener("click", () => {
+  syncMeta();
+  const raw = $("raw");
+  const show = raw.classList.contains("hidden");
+  raw.classList.toggle("hidden", !show);
+  $("btn-raw-apply").classList.toggle("hidden", !show);
+  $("btn-raw-toggle").textContent = show ? "Hide raw JSON" : "Show raw JSON";
+  if (show) raw.value = JSON.stringify(wf, null, 2);
+});
+$("btn-raw-apply").addEventListener("click", () => {
+  try { importJson($("raw").value); }
+  catch(err){ status("Raw JSON invalid: " + err.message, "err"); }
+});
+
+wf = clone(TEMPLATES[0]);
+wf.id = "notification-reply-flow"; wf.version = 1;
+selected = 0;
+renderTemplates(); renderAll();
+if (!token) status("Ready (offline editing). Set token to save/run on the bridge.");
+else { $("conn").textContent = "token set"; $("conn").className = "pill live"; }
+</script>
+</body>
+</html>

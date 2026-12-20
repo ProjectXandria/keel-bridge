@@ -1,0 +1,9 @@
+android/build/
+__pycache__/
+*.pyc
+.DS_Store
+# Signing material must never enter this repo.
+*.jks
+*.keystore
+*private*.pem
+keystore-password.txt

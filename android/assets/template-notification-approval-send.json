@@ -1,0 +1,90 @@
+{
+  "description": "When a matching notification arrives, inspect it, classify urgency, draft a reply, ask the owner, and only then send. The send is an action step behind the auth gate; nothing leaves the phone without gate allow + owner approval.",
+  "id": "template-notification-approval-send",
+  "name": "Notification -> approval -> send",
+  "on_error": "stop",
+  "schema_version": 1,
+  "steps": [
+    {
+      "id": "inspect",
+      "source": "notification",
+      "type": "inspect"
+    },
+    {
+      "default_category": "general",
+      "id": "classify",
+      "input": "{{trigger.title}} {{trigger.text}}",
+      "rules": [
+        {
+          "category": "urgent",
+          "confidence": 0.95,
+          "contains": [
+            "urgent",
+            "asap",
+            "emergency",
+            "911"
+          ]
+        },
+        {
+          "category": "billing",
+          "confidence": 0.9,
+          "contains": [
+            "invoice",
+            "payment",
+            "bill",
+            "due"
+          ]
+        },
+        {
+          "category": "scheduling",
+          "confidence": 0.85,
+          "contains": [
+            "meeting",
+            "call",
+            "schedule"
+          ]
+        }
+      ],
+      "type": "classify"
+    },
+    {
+      "id": "draft",
+      "template": "Got your message about \"{{trigger.title}}\" ({{steps.classify.output.category}}). I'll get back to you shortly.",
+      "type": "draft"
+    },
+    {
+      "category": "messaging",
+      "id": "approval",
+      "prompt": "Send this reply to the {{trigger.package}} notification?",
+      "summary": "Category: {{steps.classify.output.category}} (confidence {{steps.classify.output.confidence}}). Draft: {{steps.draft.output.text}}",
+      "type": "approval"
+    },
+    {
+      "action": "message.send",
+      "capability": "messages.send",
+      "id": "send",
+      "params": {
+        "in_reply_to_title": "{{trigger.title}}",
+        "text": "{{steps.draft.output.text}}"
+      },
+      "retries": {
+        "backoff_ms": 1000,
+        "max": 2
+      },
+      "target_package": "{{trigger.package}}",
+      "type": "action"
+    },
+    {
+      "body": "Sent approved reply for {{trigger.package}} ({{steps.classify.output.category}}).",
+      "channel": "owner",
+      "id": "done",
+      "title": "Reply sent",
+      "type": "notify"
+    }
+  ],
+  "trigger": {
+    "match": {},
+    "type": "notification"
+  },
+  "version": 1
+}

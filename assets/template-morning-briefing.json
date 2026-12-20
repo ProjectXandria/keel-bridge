@@ -1,0 +1,89 @@
+{
+  "description": "On a daily schedule, inspect the notification inbox, classify what needs attention, and notify the owner with a briefing. Read-only: no action steps, nothing leaves the phone.",
+  "id": "template-morning-briefing",
+  "name": "Morning briefing",
+  "on_error": "stop",
+  "schema_version": 1,
+  "steps": [
+    {
+      "fields": [
+        "package",
+        "title",
+        "text"
+      ],
+      "id": "inspect",
+      "source": "notifications",
+      "type": "inspect"
+    },
+    {
+      "default_category": "quiet",
+      "id": "classify",
+      "input": "{{trigger.summary}}",
+      "rules": [
+        {
+          "category": "needs-attention",
+          "confidence": 0.9,
+          "contains": [
+            "urgent",
+            "missed call",
+            "emergency"
+          ]
+        },
+        {
+          "category": "billing",
+          "confidence": 0.85,
+          "contains": [
+            "invoice",
+            "payment",
+            "bill"
+          ]
+        }
+      ],
+      "type": "classify"
+    },
+    {
+      "else": "briefing",
+      "id": "branch",
+      "if": "steps.classify.output.category == 'needs-attention'",
+      "then": "alert",
+      "type": "condition"
+    },
+    {
+      "body": "{{trigger.summary}}",
+      "channel": "owner",
+      "id": "alert",
+      "next": "finish",
+      "title": "Morning briefing: something needs attention",
+      "type": "notify"
+    },
+    {
+      "body": "{{trigger.summary}}",
+      "channel": "owner",
+      "id": "briefing",
+      "next": "finish",
+      "title": "Morning briefing ({{steps.classify.output.category}})",
+      "type": "notify"
+    },
+    {
+      "id": "finish",
+      "ms": 0,
+      "type": "delay"
+    }
+  ],
+  "trigger": {
+    "match": {
+      "at": "07:00",
+      "days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
+      ]
+    },
+    "type": "schedule"
+  },
+  "version": 1
+}

@@ -1,0 +1,61 @@
+{
+  "description": "Inspect a folder, draft the cleanup plan, require owner approval, then delete through the auth gate (files.delete capability + transaction guard). Denial or gate block means nothing is deleted.",
+  "id": "template-file-cleanup-approval",
+  "name": "File cleanup with approval before delete",
+  "on_error": "stop",
+  "schema_version": 1,
+  "steps": [
+    {
+      "fields": [
+        "folder",
+        "pattern",
+        "candidates"
+      ],
+      "id": "inspect",
+      "source": "files",
+      "type": "inspect"
+    },
+    {
+      "id": "plan",
+      "template": "Delete {{vars.pattern}} files in {{vars.folder}}? Candidates: {{trigger.candidates}}",
+      "type": "draft"
+    },
+    {
+      "category": "irreversible",
+      "id": "approval",
+      "prompt": "Approve this file cleanup?",
+      "summary": "{{steps.plan.output.text}}",
+      "type": "approval"
+    },
+    {
+      "action": "file.delete",
+      "capability": "files.delete",
+      "id": "delete",
+      "params": {
+        "folder": "{{vars.folder}}",
+        "pattern": "{{vars.pattern}}"
+      },
+      "retries": {
+        "backoff_ms": 500,
+        "max": 1
+      },
+      "type": "action"
+    },
+    {
+      "body": "Approved cleanup of {{vars.pattern}} in {{vars.folder}} completed.",
+      "channel": "owner",
+      "id": "done",
+      "title": "Cleanup finished",
+      "type": "notify"
+    }
+  ],
+  "trigger": {
+    "match": {},
+    "type": "manual"
+  },
+  "vars": {
+    "folder": "Downloads",
+    "pattern": "*.tmp"
+  },
+  "version": 1
+}

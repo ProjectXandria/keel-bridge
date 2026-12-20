@@ -1,0 +1,345 @@
+{
+  "$comment": "OpenAI-style function-calling schemas for the KEEL Bridge core verbs. Safety notes live in the descriptions on purpose: they are what the model reads at call time. Pair with prompts/system-prompt.md. Coordinates are normalized 0..1. Refusals carry a machine-readable stage (pill_zone, owner_compose_open, paused, pro_required, blocked_app, parse, launch).",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_ping",
+        "description": "Health and state summary of the KEEL Bridge phone: version, screen/hands state, guard state, autonomy summary, owner_messages_pending, owner_compose_open. Read-only. Call first to confirm the bridge is reachable and check for owner interrupts before driving.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_ui",
+        "description": "Accessibility UI tree of the foreground app: {ok, package, count, nodes:[{text, desc, id, class, clickable, editable, focused, bounds_norm:[x1,y1,x2,y2]}]} with normalized 0..1 bounds. Read-only. ALWAYS look with this (and/or bridge_screen) before touching anything, and verify with a fresh tree after every action.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_screen",
+        "description": "One screen frame as image bytes (JPEG; returned to you as an image by the host harness). Read-only. Requires the owner to have enabled screen share on the phone, else HTTP 409. Use when layout/imagery matters or to verify before Send/Post. Coordinates in frames are normalized 0..1 like bounds_norm.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "quality": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 72
+            },
+            "crop": {
+              "type": "string",
+              "description": "Optional crop 'x,y,w,h' in frame pixels."
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_tap",
+        "description": "Tap at normalized coordinates (0..1). Write-class: act only within the human's stated task. Refused before dispatch with stage 'pill_zone' if the point hits the owner's guard pill cluster -- never tap through it; re-frame and aim clear. Stage 'paused'/'owner_compose_open' means the owner has the screen or is typing: stop and wait. Prefer bridge_click_text when the target has a label. Never blind-retry a tap after an ambiguous failure; re-frame first.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "nx": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Normalized x, 0=left, 1=right."
+            },
+            "ny": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Normalized y, 0=top, 1=bottom."
+            },
+            "ms": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 60,
+              "description": "Dwell ms; some games ignore 60ms taps, use 120-200 there."
+            }
+          },
+          "required": [
+            "nx",
+            "ny"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_swipe",
+        "description": "Swipe between normalized coordinates. Write-class, same consent and refusal rules as bridge_tap (pill_zone/paused/owner_compose_open = stop, never retry blindly). Verify the result with bridge_ui before swiping again; repeated no-change swipes usually mean end-of-list, not a need for more swipes.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "nx1": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Start x."
+            },
+            "ny1": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Start y."
+            },
+            "nx2": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "End x."
+            },
+            "ny2": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "End y."
+            },
+            "ms": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 300,
+              "description": "Duration ms."
+            }
+          },
+          "required": [
+            "nx1",
+            "ny1",
+            "nx2",
+            "ny2"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_type",
+        "description": "Type into the focused editable field. Default mode 'replace' REPLACES the whole field -- it does not append; send the complete field text in one call or read-modify-write. Mode 'append' splices at the cursor. Tap the field first if unfocused, and read the field back via bridge_ui to confirm what landed. NEVER type credentials, PINs, or codes unless the human explicitly approved that exact entry.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "replace",
+                "append"
+              ],
+              "default": "replace"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_click_text",
+        "description": "Click the UI node whose text/description matches exactly. Preferred over coordinates: it targets what you actually saw in bridge_ui. Fails if no such node is on screen -- that is information, re-look instead of guessing coordinates. Before clicking Send/Post/Submit or any irreversible confirm, verify app, account, recipient/audience, and exact final content from a fresh frame; NEVER retry a Send/Post click -- if ambiguous, re-frame and check whether it already went through.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "Exact visible label, e.g. 'Send'."
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_launch",
+        "description": "Launch an app by Android package name, or open a URL (optionally pinned to a package). Exactly one of package/url. Write-class: launching changes what the owner sees; stay within the task. Refused while owner compose is open.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string",
+              "description": "e.g. com.example.app"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_signal",
+        "description": "Sparse owner signal (notification + optional buzz). kind 'working' once at the start of a long task; every hands task ends with 'done' (one-line summary of what actually happened) or 'blocked' (exactly what you need from the human). No per-step signals.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "working",
+                "done",
+                "blocked"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_owner_messages",
+        "description": "Peek at messages the owner typed to you from the guard-pill keyboard: {messages:[{id,ts,text}], pending, latest_id}. Read-only, does not drain. Check before driving and between steps of any long plan: an owner message is an interrupt that outranks the plan -- stop and follow it before touching anything else.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "since": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_ack_owner_messages",
+        "description": "Drain owner messages up to and including the given id, after you have read and acted on them.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_guard_status",
+        "description": "Touch-guard state: guard (off/guarding/paused), pill_bounds, owner_compose_open, blocked_touches, foreground. Read-only. If guard is 'paused', the owner has the screen: hands verbs will refuse stage 'paused' and resume is their physical tap only -- wait, never try to resume over the API.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_guard_arm",
+        "description": "Arm the touch guard for a hands session (optionally only while listed packages are foreground): stray owner touches are eaten, the pill stays live as the owner's exit. Arm at session start, disarm at the end.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "packages": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_guard_disarm",
+        "description": "Disarm the touch guard at session end. Only works while guarding; a paused guard cannot be changed over the network at all.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_autonomy_status",
+        "description": "Autonomy switch state: autonomy_on, mode, lease/remaining, allowlist. Read-only. Turning autonomy ON is a physical toggle in the app; the network can never start it, and you must never try to route around an OFF/expired lease.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bridge_autonomy_stop",
+        "description": "Kill switch: stop autonomy over the network (always allowed). Also clears any stuck owner-compose box. Use when the task is done, out of scope, or anything looks wrong.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}
